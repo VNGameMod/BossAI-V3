@@ -38,6 +38,26 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      
+      - name: Fix JVM target
+        run: |
+          APP_GRADLE=$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -type f | head -n 1)
+          if [ -z "$APP_GRADLE" ]; then
+            echo "Không tìm thấy app/build.gradle.kts"
+            exit 1
+          fi
+          cat >> "$APP_GRADLE" <<'EOF'
+
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              kotlinOptions.jvmTarget = "17"
+          }
+
+          tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
+              sourceCompatibility = "17"
+              targetCompatibility = "17"
+          }
+          EOF
+
       - name: Build APK
         run: |
           cd "$PROJECT_DIR"

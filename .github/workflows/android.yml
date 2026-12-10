@@ -7,65 +7,104 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Tai ma nguon tu GitHub
       - name: Checkout source
         uses: actions/checkout@v4
 
+      # 2. Cai Java 17
       - name: Setup JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # 3. Giai nen ma nguon
       - name: Extract source ZIP
         run: |
           unzip -q BossAI_V3_source.zip -d source
-          PROJECT_FILE=$(find source -name settings.gradle.kts -o -name settings.gradle | head -n 1)
+
+          PROJECT_FILE=$(find source -type f \( \
+            -name "settings.gradle.kts" -o \
+            -name "settings.gradle" \
+          \) | head -n 1)
+
           if [ -z "$PROJECT_FILE" ]; then
-            echo "Không tìm thấy settings.gradle trong ZIP"
-            find source -maxdepth 4 -type f
+            echo "ERROR: Khong tim thay settings.gradle"
+            find source -maxdepth 5 -type f
             exit 1
           fi
+
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
+          echo "Project found: $PROJECT_DIR"
+
+      # 4. Cai Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      
-      - name: Fix JVM target
+      # 5. Dong bo Java va Kotlin cung JVM 17
+      - name: Fix JVM compatibility
         run: |
-          APP_GRADLE=$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -type f | head -n 1)
-          if [ -z "$APP_GRADLE" ]; then
-            echo "Không tìm thấy app/build.gradle.kts"
-            exit 1
-          fi
-          cat >> "$APP_GRADLE" <<'EOF'
+          cat > fix-jvm.gradle <<'EOF'
+          gradle.projectsEvaluated {
+              allprojects {
+                  tasks.withType(
+                      org.gradle.api.tasks.compile.JavaCompile
+                  ).configureEach {
+                      sourceCompatibility = "17"
+                      targetCompatibility = "17"
+                  }
 
-          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-              kotlinOptions.jvmTarget = "17"
-          }
-
-          tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
-              sourceCompatibility = "17"
-              targetCompatibility = "17"
+                  tasks.configureEach { task ->
+                      if (task.name.toLowerCase().contains("kotlin")) {
+                          if (task.hasProperty("kotlinOptions")) {
+                              task.kotlinOptions.jvmTarget = "17"
+                          }
+                      }
+                  }
+              }
           }
           EOF
 
+      # 6. Bien dich APK
       - name: Build APK
         run: |
           cd "$PROJECT_DIR"
-          gradle assembleDebug
+          gradle -I "$GITHUB_WORKSPACE/fix-jvm.gradle" assembleDebug
 
+      # 7. Kiem tra APK
+      - name: Check APK
+        run: |
+          find "$PROJECT_DIR" -type f -name "*.apk"
+
+          APK=$(find "$PROJECT_DIR" \
+            -path "*/build/outputs/apk/debug/*.apk" \
+            -type f | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: Khong tim thay APK"
+            exit 1
+          fi
+
+          echo "APK found: $APK"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+
+      # 8. Tai APK ve
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: BossAI-V3-APK
-          path: source/**/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
           
